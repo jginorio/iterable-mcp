@@ -111,6 +111,8 @@ In Devin's MCP settings, add a new server:
 | Tool | Description |
 |---|---|
 | `get_user_by_email` | Look up a user profile by email address |
+| `update_user` | Create or update a user profile's data fields |
+| `track_event` | Track a custom event for a user, e.g. to enter an event-triggered journey |
 
 ### Data Export
 
@@ -124,6 +126,16 @@ In Devin's MCP settings, add a new server:
 |---|---|
 | `get_templates` | List email templates with filtering by type |
 | `get_template` | Get a specific email template by ID |
+| `upsert_email_template` | Create an email template, or update the ones sharing its client template ID |
+
+### Journeys
+
+Iterable's API cannot create or edit journeys; build them in the Iterable UI.
+
+| Tool | Description |
+|---|---|
+| `list_journeys` | List journeys with their state and trigger event names |
+| `trigger_journey` | Enter a user or a list into a journey that uses the API Call entry source |
 
 ### Configuration
 

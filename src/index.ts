@@ -849,6 +849,98 @@ server.tool(
   }
 );
 
+server.tool(
+  "upsert_email_template",
+  "Create an email template, or update every template that shares its client_template_id " +
+    "(POST /templates/email/upsert). Use a client_template_id unique to this template so an " +
+    "update never overwrites unrelated templates. from_email must be a sender verified in the " +
+    "project, otherwise Iterable answers 'Invalid from email'. Returns the template ID(s).",
+  {
+    client_template_id: z
+      .string()
+      .describe("Stable ID you choose for this template, e.g. 'gift-purchased'."),
+    name: z.string().describe("Template name shown in Iterable."),
+    subject: z.string().optional().describe("Email subject line."),
+    preheader_text: z.string().optional().describe("Preheader shown after the subject."),
+    from_name: z.string().optional().describe("Sender name."),
+    from_email: z
+      .string()
+      .optional()
+      .describe("Sender address; must be verified in this project."),
+    reply_to_email: z.string().optional().describe("Reply-to address."),
+    message_type_id: z
+      .number()
+      .optional()
+      .describe("Message type ID from get_message_types, e.g. the transactional one."),
+    html: z.string().optional().describe("Full HTML body, Handlebars merge fields allowed."),
+    plain_text: z.string().optional().describe("Plain-text version of the email."),
+  },
+  async ({
+    client_template_id,
+    name,
+    subject,
+    preheader_text,
+    from_name,
+    from_email,
+    reply_to_email,
+    message_type_id,
+    html,
+    plain_text,
+  }) => {
+    const body: Record<string, unknown> = { clientTemplateId: client_template_id, name };
+    if (subject != null) body.subject = subject;
+    if (preheader_text != null) body.preheaderText = preheader_text;
+    if (from_name != null) body.fromName = from_name;
+    if (from_email != null) body.fromEmail = from_email;
+    if (reply_to_email != null) body.replyToEmail = reply_to_email;
+    if (message_type_id != null) body.messageTypeId = message_type_id;
+    if (html != null) body.html = html;
+    if (plain_text != null) body.plainText = plain_text;
+
+    const data = await iterableJson("/templates/email/upsert", { method: "POST", body });
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
+// ─── Journey Tools ──────────────────────────────────────────────────────────
+
+server.tool(
+  "list_journeys",
+  "List journeys (workflows) in your Iterable project (GET /journeys). Returns each journey's " +
+    "id, name, enabled flag, journeyType, and triggerEventNames, which show the custom event " +
+    "that starts it. Iterable's API cannot create or edit journeys; build them in the UI.",
+  {
+    page: z.number().optional().describe("Page number (starting at 1). Defaults to 1."),
+    page_size: z.number().optional().describe("Results per page (max 50, default 10)."),
+    sort: z
+      .string()
+      .optional()
+      .describe(
+        "Sort field with optional direction prefix (- descending, + ascending). " +
+          "Sortable fields: id, name, createdAt, updatedAt. Example: '-updatedAt'."
+      ),
+    state: z
+      .array(z.string())
+      .optional()
+      .describe("Filter by state. Defaults to non-archived; pass ['Archived'] for archived ones."),
+  },
+  async ({ page, page_size, sort, state }) => {
+    const params = new URLSearchParams();
+    if (page) params.append("page", page.toString());
+    if (page_size) params.append("pageSize", page_size.toString());
+    if (sort) params.append("sort", sort);
+    if (state) {
+      for (const value of state) {
+        params.append("state", value);
+      }
+    }
+
+    const query = params.toString();
+    const data = await iterableJson(`/journeys${query ? `?${query}` : ""}`);
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
 // ─── Channel Tools ──────────────────────────────────────────────────────────
 
 server.tool(
@@ -882,6 +974,119 @@ server.tool(
   },
   async ({ table_name }) => {
     const data = await iterableJson(`/metadata/${encodeURIComponent(table_name)}`);
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
+// ─── Write Tools (events & profiles) ────────────────────────────────────────
+
+server.tool(
+  "track_event",
+  "Track a custom event for a user (POST /events/track). Use this to enter users into " +
+    "journeys or advance event-based waits — e.g. the welcome journey's 'welcome_journey_start' " +
+    "(entry) and 'user_type_selected' (releases the Hold Until) events. Provide email or user_id. " +
+    "dataFields are attached to the event and become merge params inside the journey's email " +
+    "templates (e.g. app_url, complete_profile_url).",
+  {
+    event_name: z
+      .string()
+      .describe("Custom event name, e.g. 'welcome_journey_start' or 'user_type_selected'."),
+    email: z.string().optional().describe("Contact email. Provide this or user_id."),
+    user_id: z.string().optional().describe("Contact userId. Provide this or email."),
+    data_fields: z
+      .record(z.unknown())
+      .optional()
+      .describe(
+        "Key/value data attached to the event, e.g. " +
+          "{ app_url, complete_profile_url, identified, userTypeId }."
+      ),
+    created_at: z
+      .number()
+      .optional()
+      .describe("Event timestamp as a Unix epoch in SECONDS. Defaults to now."),
+    campaign_id: z.number().optional().describe("Optional campaign ID to associate with the event."),
+    template_id: z.number().optional().describe("Optional template ID to associate with the event."),
+  },
+  async ({ event_name, email, user_id, data_fields, created_at, campaign_id, template_id }) => {
+    if (!email && !user_id) {
+      throw new Error("Provide either email or user_id.");
+    }
+    const body: Record<string, unknown> = {
+      eventName: event_name,
+      createdAt: created_at ?? Math.floor(Date.now() / 1000),
+    };
+    if (email) body.email = email;
+    if (user_id) body.userId = user_id;
+    if (data_fields) body.dataFields = data_fields;
+    if (campaign_id != null) body.campaignId = campaign_id;
+    if (template_id != null) body.templateId = template_id;
+
+    const data = await iterableJson("/events/track", { method: "POST", body });
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
+server.tool(
+  "update_user",
+  "Create or update a user profile (POST /users/update). Use to seed a contact's dataFields " +
+    "before/while testing journeys (e.g. firstname, lastname, role). Field names are " +
+    "case-sensitive — match existing data exactly (firstname / lastname / role).",
+  {
+    email: z.string().optional().describe("Contact email. Provide this or user_id."),
+    user_id: z.string().optional().describe("Contact userId. Provide this or email."),
+    data_fields: z
+      .record(z.unknown())
+      .describe(
+        "Profile fields to set, e.g. { firstname, lastname, role }. role must be one of: " +
+          "'Agent', 'Buyer or Renter', 'Owner', 'Professional'."
+      ),
+    merge_nested_objects: z
+      .boolean()
+      .optional()
+      .describe("Merge (rather than overwrite) nested objects. Defaults to true."),
+  },
+  async ({ email, user_id, data_fields, merge_nested_objects }) => {
+    if (!email && !user_id) {
+      throw new Error("Provide either email or user_id.");
+    }
+    const body: Record<string, unknown> = {
+      dataFields: data_fields,
+      mergeNestedObjects: merge_nested_objects ?? true,
+    };
+    if (email) body.email = email;
+    if (user_id) body.userId = user_id;
+
+    const data = await iterableJson("/users/update", { method: "POST", body });
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
+server.tool(
+  "trigger_journey",
+  "Enter a user, or every user on a list, into a journey whose start tile uses the API Call " +
+    "entry source (POST /workflows/triggerWorkflow). For journeys started by a custom event, " +
+    "use track_event instead. Get workflow_id from list_journeys.",
+  {
+    workflow_id: z.number().describe("Journey (workflow) ID from list_journeys."),
+    email: z.string().optional().describe("Contact email. Provide this, user_id, or list_id."),
+    user_id: z.string().optional().describe("Contact userId. Provide this, email, or list_id."),
+    list_id: z.number().optional().describe("Enter every user on this list."),
+    data_fields: z
+      .record(z.unknown())
+      .optional()
+      .describe("Key/value data available as merge params inside the journey."),
+  },
+  async ({ workflow_id, email, user_id, list_id, data_fields }) => {
+    if (!email && !user_id && list_id == null) {
+      throw new Error("Provide email, user_id, or list_id.");
+    }
+    const body: Record<string, unknown> = { workflowId: workflow_id };
+    if (email) body.email = email;
+    if (user_id) body.userId = user_id;
+    if (list_id != null) body.listId = list_id;
+    if (data_fields) body.dataFields = data_fields;
+
+    const data = await iterableJson("/workflows/triggerWorkflow", { method: "POST", body });
     return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
   }
 );
