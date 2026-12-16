@@ -886,6 +886,89 @@ server.tool(
   }
 );
 
+// ─── Write Tools (events & profiles) ────────────────────────────────────────
+
+server.tool(
+  "track_event",
+  "Track a custom event for a user (POST /events/track). Use this to enter users into " +
+    "journeys or advance event-based waits — e.g. the welcome journey's 'welcome_journey_start' " +
+    "(entry) and 'user_type_selected' (releases the Hold Until) events. Provide email or user_id. " +
+    "dataFields are attached to the event and become merge params inside the journey's email " +
+    "templates (e.g. app_url, complete_profile_url).",
+  {
+    event_name: z
+      .string()
+      .describe("Custom event name, e.g. 'welcome_journey_start' or 'user_type_selected'."),
+    email: z.string().optional().describe("Contact email. Provide this or user_id."),
+    user_id: z.string().optional().describe("Contact userId. Provide this or email."),
+    data_fields: z
+      .record(z.unknown())
+      .optional()
+      .describe(
+        "Key/value data attached to the event, e.g. " +
+          "{ app_url, complete_profile_url, identified, userTypeId }."
+      ),
+    created_at: z
+      .number()
+      .optional()
+      .describe("Event timestamp as a Unix epoch in SECONDS. Defaults to now."),
+    campaign_id: z.number().optional().describe("Optional campaign ID to associate with the event."),
+    template_id: z.number().optional().describe("Optional template ID to associate with the event."),
+  },
+  async ({ event_name, email, user_id, data_fields, created_at, campaign_id, template_id }) => {
+    if (!email && !user_id) {
+      throw new Error("Provide either email or user_id.");
+    }
+    const body: Record<string, unknown> = {
+      eventName: event_name,
+      createdAt: created_at ?? Math.floor(Date.now() / 1000),
+    };
+    if (email) body.email = email;
+    if (user_id) body.userId = user_id;
+    if (data_fields) body.dataFields = data_fields;
+    if (campaign_id != null) body.campaignId = campaign_id;
+    if (template_id != null) body.templateId = template_id;
+
+    const data = await iterableJson("/events/track", { method: "POST", body });
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
+server.tool(
+  "update_user",
+  "Create or update a user profile (POST /users/update). Use to seed a contact's dataFields " +
+    "before/while testing journeys (e.g. firstname, lastname, role). Field names are " +
+    "case-sensitive — match existing data exactly (firstname / lastname / role).",
+  {
+    email: z.string().optional().describe("Contact email. Provide this or user_id."),
+    user_id: z.string().optional().describe("Contact userId. Provide this or email."),
+    data_fields: z
+      .record(z.unknown())
+      .describe(
+        "Profile fields to set, e.g. { firstname, lastname, role }. role must be one of: " +
+          "'Agent', 'Buyer or Renter', 'Owner', 'Professional'."
+      ),
+    merge_nested_objects: z
+      .boolean()
+      .optional()
+      .describe("Merge (rather than overwrite) nested objects. Defaults to true."),
+  },
+  async ({ email, user_id, data_fields, merge_nested_objects }) => {
+    if (!email && !user_id) {
+      throw new Error("Provide either email or user_id.");
+    }
+    const body: Record<string, unknown> = {
+      dataFields: data_fields,
+      mergeNestedObjects: merge_nested_objects ?? true,
+    };
+    if (email) body.email = email;
+    if (user_id) body.userId = user_id;
+
+    const data = await iterableJson("/users/update", { method: "POST", body });
+    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+  }
+);
+
 // ─── Start Server ───────────────────────────────────────────────────────────
 
 async function main() {
